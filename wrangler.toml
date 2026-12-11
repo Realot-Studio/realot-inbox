@@ -1,0 +1,18 @@
+name = "realot-inbox"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Websites allowed to SEND reports / READ announcements (comma separated). "*.pages.dev" style wildcards work.
+ALLOWED_ORIGINS = "https://realot.studio,https://www.realot.studio,https://*.pages.dev,http://localhost:5000"
+
+# Only needed if you deploy with wrangler (you don't have to). In the dashboard, add these as bindings instead.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "realot-inbox"
+# database_id = "PASTE-ID-HERE"
+# [[kv_namespaces]]
+# binding = "MEDIA"
+# id = "PASTE-ID-HERE"
+
+# Secret (never put it in this file): ADMIN_PASSWORD

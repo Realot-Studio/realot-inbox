@@ -1,0 +1,51 @@
+import pw from "/opt/npm-tools/node_modules/playwright/index.js"; const { chromium } = pw;
+import http from "node:http"; import fs from "node:fs"; import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import worker from "/home/claude/work/out/inbox-worker/src/index.js";
+const db=new DatabaseSync(":memory:");
+const st=(s,a=[])=>({bind:(...x)=>st(s,x),first:async()=>db.prepare(s).get(...a)??null,all:async()=>({results:db.prepare(s).all(...a)}),run:async()=>{db.prepare(s).run(...a)},_run:()=>db.prepare(s).run(...a)});
+const m=new Map();
+const env={DB:{prepare:s=>st(s),batch:async l=>{l.forEach(x=>x._run())}},MEDIA:{put:async(k,v)=>m.set(k,v),get:async k=>m.get(k)??null,delete:async k=>m.delete(k)},ADMIN_PASSWORD:"my long secret phrase",ALLOWED_ORIGINS:"http://localhost:5055"};
+const root="/home/claude/work/src/Realot-Hub-main";
+const srv=http.createServer((q,r)=>{let p=decodeURIComponent(q.url.split("?")[0]);if(p.endsWith("/"))p+="index.html";const f=path.join(root,p);if(!f.startsWith(root)||!fs.existsSync(f)){r.statusCode=404;return r.end()}r.setHeader("Content-Type",f.endsWith(".js")?"text/javascript":f.endsWith(".html")?"text/html":"application/octet-stream");r.end(fs.readFileSync(f))}).listen(5055);
+const b=await chromium.launch();const ctx=await b.newContext();const page=await ctx.newPage();
+const errs=[];page.on("pageerror",e=>errs.push(String(e)));
+await ctx.route("https://realot-inbox.anyamethan6.workers.dev/**",async route=>{
+  const rq=route.request();const h=await rq.allHeaders();delete h["content-length"];
+  const body=rq.postDataBuffer();
+  const res=await worker.fetch(new Request(rq.url(),{method:rq.method(),headers:h,body:body&&rq.method()!=="GET"?body:undefined}),env);
+  const hd=Object.fromEntries(res.headers);
+  route.fulfill({status:res.status,headers:hd,body:Buffer.from(await res.arrayBuffer())});
+});
+await page.goto("http://localhost:5055/report/");
+await page.waitForSelector("#form");
+console.log("banner hidden:", await page.$eval("#notSetUp",e=>e.hidden));
+await page.fill("#message","Playwright test: save button does nothing");
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==","base64");
+await page.setInputFiles("#fileInput",{name:"shot.png",mimeType:"image/png",buffer:png});
+await page.click("#send");
+await page.waitForSelector("#done:not([hidden])",{timeout:8000});
+console.log("report sent ok");
+// check inbox saw it
+const login=await worker.fetch(new Request("https://x/admin/login",{method:"POST",headers:{"X-Requested-With":"realot-inbox"},body:JSON.stringify({password:env.ADMIN_PASSWORD})}),env);
+const c=login.headers.get("Set-Cookie").split(";")[0];
+const l=await (await worker.fetch(new Request("https://x/admin/api/reports",{headers:{Cookie:c}}),env)).json();
+console.log("inbox items:",l.items.length,l.items[0]?.media_kind,l.items[0]?.preview);
+// dashboard in a real browser
+const dp=await ctx.newPage();dp.on("pageerror",e=>errs.push("dash "+e));
+await ctx.route("https://inbox.test/**",async route=>{
+  const rq=route.request();const h=await rq.allHeaders();const body=rq.postDataBuffer();
+  const res=await worker.fetch(new Request(rq.url(),{method:rq.method(),headers:h,body:body&&rq.method()!=="GET"?body:undefined}),env);
+  route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});
+});
+await dp.goto("https://inbox.test/");
+console.log("login page:",await dp.textContent("h1"));
+await dp.fill("#pw","wrong");await dp.click("#go");await dp.waitForFunction(()=>document.getElementById("err").textContent);
+console.log("wrong pw msg:",await dp.textContent("#err"));
+await dp.fill("#pw",env.ADMIN_PASSWORD);await dp.click("#go");
+await dp.waitForSelector(".item",{timeout:8000});
+console.log("dashboard item:",(await dp.textContent(".item")).trim());
+await dp.click(".item");await dp.waitForSelector(".msg");
+console.log("detail:",await dp.textContent(".msg"),"| img:",!!(await dp.$("img.media")));
+console.log("errors:",errs);
+await b.close();srv.close();
